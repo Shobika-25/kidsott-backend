@@ -381,12 +381,12 @@ async function createCatalogDraftReel(req, res) {
 // KIDSOTT_REELS_ACTIONS_API_05F_V1
 // Admin-only, exact hosted-Aiven connection, explicitly enabled in local dev.
 function reelsManagementEnabled() {
-  const approvedHost = "kidsott-mysql-shobi5002-05dc.i.aivencloud.com";
+  const approvedHost = "kids-ott-zr253907-90e3.d.aivencloud.com";
   const actual = (db.pool || db)?.config?.connectionConfig;
   return String(process.env.DB_HOST || "").trim().toLowerCase() === approvedHost &&
     actual && actual.host === approvedHost &&
-    Number(actual.port) === 10111 &&
-    actual.database === "kidsott_db_v2" &&
+    Number(actual.port) === 20541 &&
+    actual.database === "kidsott_prod_v1" &&
     Boolean(actual.ssl) && actual.ssl.rejectUnauthorized !== false;
 }
 function reelMutationId(value) {

@@ -214,16 +214,16 @@ function adminPreviewEnabled() {
   // JWT, Admin role, file reference and signed ticket gates still apply.
   if (
     process.env.NODE_ENV === "development" &&
-    String(process.env.DB_HOST || "").trim().toLowerCase() === "kidsott-mysql-shobi5002-05dc.i.aivencloud.com" &&
-    Number(process.env.DB_PORT) === 10111 &&
-    process.env.DB_NAME === "kidsott_db_v2" &&
+    String(process.env.DB_HOST || "").trim().toLowerCase() === "kids-ott-zr253907-90e3.d.aivencloud.com" &&
+    Number(process.env.DB_PORT) === 20541 &&
+    process.env.DB_NAME === "kidsott_prod_v1" &&
     process.env.KIDSOTT_ENABLE_AIVEN_DEV_ADMIN_PREVIEW === "true"
   ) {
     const configured = (db.pool || db)?.config?.connectionConfig;
     if (configured &&
-        configured.host === "kidsott-mysql-shobi5002-05dc.i.aivencloud.com" &&
-        Number(configured.port) === 10111 &&
-        configured.database === "kidsott_db_v2" &&
+        configured.host === "kids-ott-zr253907-90e3.d.aivencloud.com" &&
+        Number(configured.port) === 20541 &&
+        configured.database === "kidsott_prod_v1" &&
         Boolean(configured.ssl) && configured.ssl.rejectUnauthorized !== false) {
       return true;
     }
@@ -241,14 +241,14 @@ function adminPreviewEnabled() {
     // AND the exact approved Aiven database with TLS.
     const config = (db.pool || db)?.config?.connectionConfig;
     const approvedHost =
-      "kidsott-mysql-shobi5002-05dc.i.aivencloud.com";
+      "kids-ott-zr253907-90e3.d.aivencloud.com";
 
     return (
       process.env.KIDSOTT_ENABLE_HOSTED_ADMIN_PREVIEW === "true" &&
       host === approvedHost &&
       config?.host === approvedHost &&
-      Number(config?.port) === 10111 &&
-      config?.database === "kidsott_db_v2" &&
+      Number(config?.port) === 20541 &&
+      config?.database === "kidsott_prod_v1" &&
       Boolean(config?.ssl) &&
       config.ssl.rejectUnauthorized !== false
     );

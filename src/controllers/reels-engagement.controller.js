@@ -11,7 +11,7 @@ function hostedDatabaseReady() {
   const database = String(process.env.DB_NAME || "").trim();
 
   return host.endsWith(".aivencloud.com") &&
-    database === "kidsott_db_v2";
+    database === "kidsott_prod_v1";
 }
 
 function parseReelId(value) {

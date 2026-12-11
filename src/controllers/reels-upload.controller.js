@@ -9,9 +9,9 @@ const storage = require("../services/supabase-storage.service");
 const receiptService = require("../services/reels-upload-receipt.service");
 
 const APPROVED_HOST =
-  "kidsott-mysql-shobi5002-05dc.i.aivencloud.com";
+  "kids-ott-zr253907-90e3.d.aivencloud.com";
 
-const APPROVED_DATABASE = "kidsott_db_v2";
+const APPROVED_DATABASE = "kidsott_prod_v1";
 
 const MAX_ID = 18446744073709551615n;
 
@@ -30,7 +30,7 @@ function requireHostedAiven(req, res, next) {
   if (
     !config ||
     config.host !== APPROVED_HOST ||
-    Number(config.port) !== 10111 ||
+    Number(config.port) !== 20541 ||
     config.database !== APPROVED_DATABASE ||
     !config.ssl ||
     config.ssl.rejectUnauthorized === false

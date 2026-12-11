@@ -11,7 +11,7 @@ function hostedOnly() {
   const host = String(process.env.DB_HOST || "").trim().toLowerCase();
 
   return host.endsWith(".aivencloud.com") &&
-    String(process.env.DB_NAME || "").trim() === "kidsott_db_v2";
+    String(process.env.DB_NAME || "").trim() === "kidsott_prod_v1";
 }
 
 function parseId(value) {

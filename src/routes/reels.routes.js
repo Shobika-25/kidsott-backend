@@ -29,9 +29,9 @@ router.use((req, res, next) => {
   const approved =
     config &&
     config.host ===
-      "kidsott-mysql-shobi5002-05dc.i.aivencloud.com" &&
-    Number(config.port) === 10111 &&
-    config.database === "kidsott_db_v2" &&
+      "kids-ott-zr253907-90e3.d.aivencloud.com" &&
+    Number(config.port) === 20541 &&
+    config.database === "kidsott_prod_v1" &&
     Boolean(config.ssl) &&
     config.ssl.rejectUnauthorized !== false;
 
