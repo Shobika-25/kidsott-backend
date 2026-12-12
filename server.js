@@ -200,6 +200,8 @@ app.use("/subscriptions", subscriptionRoutes);
 // KIDSOTT_REELS_READ_API_V1
 const reelsRoutes = require("./src/routes/reels.routes");
 app.use("/api/reels", reelsRoutes);
+// Assistant is an isolated, authenticated opt-in feature.
+app.use("/api/assistant", require("./src/routes/assistant.routes"));
 app.use((req, res) => {
   res.status(404).json({
     success: false,
