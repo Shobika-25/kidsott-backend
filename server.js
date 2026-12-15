@@ -1,4 +1,5 @@
 const homePublicRoutes = require("./src/routes/home-public.routes");
+const youtubeChannelSyncRoutes = require('./src/routes/youtube-channel-sync.routes');
 const homeRoutes = require("./src/routes/home.routes");
 const supportContentRoutes = require("./src/routes/support-content.routes");
 const express = require("express");
@@ -16,6 +17,8 @@ const accountRoutes = require("./src/routes/account.routes");
 const supportRoutes = require("./src/routes/support.routes");
 
 dotenv.config();
+
+require('./src/services/youtube-channel-sync.service').startScheduler();
 
 const app = express();
 
@@ -200,6 +203,7 @@ app.use("/subscriptions", subscriptionRoutes);
 // KIDSOTT_REELS_READ_API_V1
 const reelsRoutes = require("./src/routes/reels.routes");
 app.use("/api/reels", reelsRoutes);
+app.use('/api/admin/youtube/channels', youtubeChannelSyncRoutes);
 // Assistant is an isolated, authenticated opt-in feature.
 app.use("/api/assistant", require("./src/routes/assistant.routes"));
 app.use((req, res) => {
