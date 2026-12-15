@@ -17,6 +17,7 @@ const {
   getAdminVideos,
   createVideo,
   updateVideo,
+  updateYouTubeDraftMetadata,
   deleteVideo,
   approveYouTubeVideo,
   revokeYouTubeApproval,
@@ -72,6 +73,13 @@ router.post(
   authenticate,
   requireAdmin,
   createVideo
+);
+
+router.put(
+  "/admin/:id/youtube-metadata",
+  authenticate,
+  requireAdmin,
+  updateYouTubeDraftMetadata
 );
 
 router.put(
