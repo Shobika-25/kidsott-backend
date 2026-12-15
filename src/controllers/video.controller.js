@@ -1371,6 +1371,109 @@ async function revokeYouTubeApproval(req, res) {
   }
 }
 
+// Update metadata/artwork for an unpublished YouTube draft only. Source,
+// visibility, publication and review fields are intentionally not editable here.
+async function updateYouTubeDraftMetadata(req, res) {
+  try {
+    if (!youtubeSchemaIsEnabled()) {
+      return res.status(503).json({ success: false, message: "YouTube catalog setup is not enabled yet." });
+    }
+
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id < 1) {
+      return res.status(400).json({ success: false, message: "Invalid video ID." });
+    }
+
+    const allowed = new Set([
+      "title", "description", "categoryId", "thumbnailUrl",
+      "landscapeThumbnailUrl", "portraitThumbnailUrl", "durationSeconds",
+      "durationLabel", "releaseYear", "ageRating", "tags", "contentType", "language",
+    ]);
+    const body = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
+    if (Object.keys(body).some((key) => !allowed.has(key))) {
+      return res.status(400).json({ success: false, message: "Only YouTube draft metadata and artwork can be updated." });
+    }
+
+    const [rows] = await db.query(
+      "SELECT * FROM videos WHERE id = ? AND playback_source = 'youtube' AND status = 'draft' AND is_active = 0 LIMIT 1",
+      [id],
+    );
+    if (!rows.length) {
+      return res.status(404).json({ success: false, message: "Unpublished YouTube draft not found." });
+    }
+    const current = rows[0];
+    const parsed = parseExtendedVideoFields(body, current);
+    if (parsed.error) return res.status(400).json({ success: false, message: parsed.error });
+    if (rejectsHostedLoopbackMediaInput(body, current)) {
+      return res.status(400).json({ success: false, message: "Localhost artwork URLs cannot be saved to the hosted catalog." });
+    }
+
+    const textField = (key, column, max) => {
+      if (body[key] === undefined) return current[column] ?? null;
+      if (typeof body[key] !== "string") throw new Error(`${key} must be text.`);
+      const value = body[key].trim();
+      if (value.length > max || /[\x00-\x1f\x7f]/.test(value)) throw new Error(`${key} has invalid length or characters.`);
+      return value || null;
+    };
+    const httpsUrlField = (key, column) => {
+      const value = textField(key, column, 2048);
+      if (!value) return value;
+      let url;
+      try { url = new URL(value); } catch { throw new Error(`${key} must be an HTTPS URL.`); }
+      if (url.protocol !== "https:" || !url.hostname || url.username || url.password) {
+        throw new Error(`${key} must be an HTTPS URL.`);
+      }
+      return value;
+    };
+
+    const title = textField("title", "title", 150);
+    const description = textField("description", "description", 5000);
+    const categoryId = body.categoryId === undefined ? Number(current.category_id) : Number(body.categoryId);
+    if (!title || !Number.isSafeInteger(categoryId) || categoryId < 1) {
+      return res.status(400).json({ success: false, message: "A valid title and category are required." });
+    }
+    const [categories] = await db.query("SELECT id FROM categories WHERE id = ? AND is_active = 1 LIMIT 1", [categoryId]);
+    if (!categories.length) return res.status(400).json({ success: false, message: "Select an active category." });
+
+    const thumbnailUrl = httpsUrlField("thumbnailUrl", "thumbnail_url");
+    const landscapeThumbnailUrl = httpsUrlField("landscapeThumbnailUrl", "landscape_thumbnail_url");
+    const portraitThumbnailUrl = httpsUrlField("portraitThumbnailUrl", "portrait_thumbnail_url");
+    const durationSeconds = body.durationSeconds === undefined ? Number(current.duration_seconds || 0) : Number(body.durationSeconds);
+    if (!Number.isFinite(durationSeconds) || durationSeconds < 0 || durationSeconds > 86400) {
+      return res.status(400).json({ success: false, message: "Duration is invalid." });
+    }
+    const releaseYear = body.releaseYear === undefined ? current.release_year : (body.releaseYear === null || body.releaseYear === "" ? null : Number(body.releaseYear));
+    if (releaseYear !== null && (!Number.isSafeInteger(releaseYear) || releaseYear < 1900 || releaseYear > new Date().getFullYear() + 1)) {
+      return res.status(400).json({ success: false, message: "Release year is invalid." });
+    }
+    const ageRating = textField("ageRating", "age_rating", 20);
+    const durationLabel = textField("durationLabel", "duration_label", 30);
+    const tags = body.tags === undefined ? (typeof current.tags === "string" ? JSON.parse(current.tags) : current.tags || []) : parseTags(body.tags);
+    if (!Array.isArray(tags) || tags.length > 20 || tags.some((tag) => typeof tag !== "string" || tag.length > 60)) {
+      return res.status(400).json({ success: false, message: "Tags must be at most 20 text values." });
+    }
+
+    const slug = makeSlug(title);
+    await db.query(`
+      UPDATE videos SET title = ?, slug = ?, description = ?, category_id = ?, thumbnail_url = ?,
+        duration_seconds = ?, duration_label = ?, release_year = ?, age_rating = ?, tags = ?,
+        content_type = ?, language = ?, landscape_thumbnail_url = ?, portrait_thumbnail_url = ?,
+        youtube_reviewed = 0, youtube_reviewed_by = NULL, youtube_reviewed_at = NULL
+      WHERE id = ? AND playback_source = 'youtube' AND status = 'draft' AND is_active = 0
+    `, [title, slug, description, categoryId, thumbnailUrl, durationSeconds, durationLabel,
+      releaseYear, ageRating, JSON.stringify(tags), parsed.values.contentType, parsed.values.language,
+      landscapeThumbnailUrl, portraitThumbnailUrl, id]);
+
+    return res.json({ success: true, message: "YouTube draft metadata updated.", videoId: id, youtubeReviewed: false, status: "draft", isActive: false });
+  } catch (error) {
+    if (error instanceof Error && /must be text|must be an HTTPS URL|invalid length|invalid duration|durationLabel/.test(error.message)) {
+      return res.status(400).json({ success: false, message: error.message });
+    }
+    console.error("UPDATE YOUTUBE DRAFT METADATA ERROR:", error);
+    return res.status(500).json({ success: false, message: "Unable to update YouTube draft metadata." });
+  }
+}
+
 async function deleteVideo(
   req,
   res
@@ -1423,6 +1526,7 @@ module.exports = {
   getAdminVideos,
   createVideo,
   updateVideo,
+  updateYouTubeDraftMetadata,
   deleteVideo,
   parseYouTubeId,
   approveYouTubeVideo,
