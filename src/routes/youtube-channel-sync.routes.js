@@ -1,6 +1,6 @@
 const express = require('express');
-const { authenticate } = require('../middleware/auth.middleware');
-const { requireAdmin } = require('../middleware/admin.middleware');
+const authenticate = require('../middleware/auth.middleware');
+const requireAdmin = require('../middleware/admin.middleware');
 const controller = require('../controllers/youtube-channel-sync.controller');
 
 const router = express.Router();
