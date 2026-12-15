@@ -18,6 +18,8 @@ const {
   createVideo,
   updateVideo,
   deleteVideo,
+  approveYouTubeVideo,
+  revokeYouTubeApproval,
 } = require(
   "../controllers/video.controller"
 );
@@ -40,6 +42,20 @@ router.get(
   authenticate,
   requireAdmin,
   getAdminVideos
+);
+
+router.post(
+  "/admin/:id/youtube-approval",
+  authenticate,
+  requireAdmin,
+  approveYouTubeVideo
+);
+
+router.delete(
+  "/admin/:id/youtube-approval",
+  authenticate,
+  requireAdmin,
+  revokeYouTubeApproval
 );
 
 // KIDSOTT_DB_RATINGS_V1: local-only API routes. No hosted migration/deploy here.
