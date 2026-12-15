@@ -31,6 +31,37 @@ function parseTags(value) {
   return [];
 }
 
+function supportsYouTubeSource(req) {
+  return String(req.query?.catalogVersion || "") === "2" &&
+    String(req.query?.includeYouTube || "") === "1";
+}
+
+function youtubeSchemaIsEnabled() {
+  return process.env.YOUTUBE_CATALOG_SCHEMA_ENABLED === "true";
+}
+
+function parseYouTubeId(value) {
+  if (typeof value !== "string") return null;
+  const input = value.trim();
+  if (/^[A-Za-z0-9_-]{11}$/.test(input)) return input;
+  try {
+    const url = new URL(input);
+    if (url.protocol !== "https:" || url.username || url.password || url.port) return null;
+    const host = url.hostname.toLowerCase().replace(/^www\./, "");
+    if (host === "youtu.be") {
+      const id = url.pathname.split("/").filter(Boolean)[0] || "";
+      return /^[A-Za-z0-9_-]{11}$/.test(id) ? id : null;
+    }
+    if (host === "youtube.com" || host === "m.youtube.com") {
+      const id = url.pathname === "/watch"
+        ? url.searchParams.get("v") || ""
+        : /^\/(?:embed|shorts)\/([A-Za-z0-9_-]{11})\/?$/.exec(url.pathname)?.[1] || "";
+      return /^[A-Za-z0-9_-]{11}$/.test(id) ? id : null;
+    }
+  } catch { /* invalid URL */ }
+  return null;
+}
+
 function parseExtendedVideoFields(body, current = null) {
   const has = key =>
     Object.prototype.hasOwnProperty.call(body, key);
@@ -254,6 +285,9 @@ portraitThumbnailUrl:
 
 videoUrl:
   row.videoUrl,
+    playbackSource: row.playbackSource === "youtube" ? "youtube" : "hosted",
+    youtubeVideoId: row.playbackSource === "youtube" ? row.youtubeVideoId : null,
+    youtubeReviewed: row.youtubeReviewed === true || Number(row.youtubeReviewed) === 1,
     durationSeconds:
       Number(
         row.durationSeconds ||
@@ -291,7 +325,7 @@ videoUrl:
   };
 }
 
-const videoSelect = `
+const hostedVideoSelect = `
   SELECT
     v.id,
     v.title,
@@ -357,6 +391,15 @@ v.video_url
     ON c.id = v.category_id
 `;
 
+const youtubeVideoSelect = hostedVideoSelect.replace(
+  "v.video_url\n  AS videoUrl,",
+  "v.video_url\n  AS videoUrl,\n    v.playback_source AS playbackSource,\n    v.youtube_video_id AS youtubeVideoId,\n    v.youtube_reviewed AS youtubeReviewed,",
+);
+
+function adminCatalogSelect() {
+  return youtubeSchemaIsEnabled() ? youtubeVideoSelect : hostedVideoSelect;
+}
+
 async function getVideos(
   req,
   res
@@ -407,6 +450,17 @@ async function getVideos(
       "v.is_active = 1",
       "c.is_active = 1",
     ];
+
+    // Preserve pre-migration installations: don't reference source columns
+    // unless the schema flag is explicitly enabled. Legacy clients receive
+    // hosted content only; upgraded clients opt in to approved YouTube items.
+    if (youtubeSchemaIsEnabled()) {
+      if (!supportsYouTubeSource(req)) {
+        conditions.push("COALESCE(v.playback_source, 'hosted') = 'hosted'");
+      } else {
+        conditions.push("(v.playback_source = 'hosted' OR (v.playback_source = 'youtube' AND v.youtube_reviewed = 1))");
+      }
+    }
 
     const params = [];
 
@@ -463,10 +517,14 @@ async function getVideos(
         params
       );
 
+    const publicSelect = supportsYouTubeSource(req) && youtubeSchemaIsEnabled()
+      ? youtubeVideoSelect
+      : hostedVideoSelect;
+
     const [rows] =
       await db.query(
         `
-          ${videoSelect}
+          ${publicSelect}
 
           WHERE ${where}
 
@@ -531,19 +589,27 @@ async function getVideoById(
     const id =
       Number(req.params.id);
 
+    const publicSelect = supportsYouTubeSource(req) && youtubeSchemaIsEnabled()
+      ? youtubeVideoSelect
+      : hostedVideoSelect;
+    const publicConditions = [
+      "v.id = ?",
+      "v.status = 'published'",
+      "v.is_active = 1",
+      "c.is_active = 1",
+    ];
+    if (youtubeSchemaIsEnabled()) {
+      publicConditions.push(supportsYouTubeSource(req)
+        ? "(COALESCE(v.playback_source, 'hosted') = 'hosted' OR (v.playback_source = 'youtube' AND v.youtube_reviewed = 1))"
+        : "COALESCE(v.playback_source, 'hosted') = 'hosted'");
+    }
+
     const [rows] =
       await db.query(
         `
-          ${videoSelect}
+          ${publicSelect}
 
-          WHERE
-            v.id = ?
-            AND
-            v.status = 'published'
-            AND
-            v.is_active = 1
-            AND
-            c.is_active = 1
+          WHERE ${publicConditions.join(" AND ")}
 
           LIMIT 1
         `,
@@ -584,9 +650,10 @@ async function getAdminVideos(
   res
 ) {
   try {
+    const select = adminCatalogSelect();
     const [rows] =
       await db.query(`
-        ${videoSelect}
+        ${select}
 
         ORDER BY
           v.created_at DESC
@@ -656,6 +723,64 @@ async function createVideo(
   res
 ) {
   try {
+    if (req.body?.playbackSource === "youtube") {
+      if (!youtubeSchemaIsEnabled()) {
+        return res.status(503).json({
+          success: false,
+          message: "YouTube catalog setup is not enabled yet.",
+        });
+      }
+      if (req.body.status && req.body.status !== "draft") {
+        return res.status(403).json({ success: false, message: "YouTube entries must be created as drafts." });
+      }
+      const youtubeVideoId = parseYouTubeId(req.body.youtubeVideoId);
+      if (!youtubeVideoId) {
+        return res.status(400).json({ success: false, message: "Enter a valid YouTube video ID or URL." });
+      }
+      const title = String(req.body.title || "").trim();
+      if (req.body.status === "published") {
+        return res.status(403).json({ success: false, message: "YouTube entries are created as drafts and require separate editorial approval." });
+      }
+      const categoryId = Number(req.body.categoryId);
+      if (title.length < 2 || title.length > 150 || !Number.isSafeInteger(categoryId) || categoryId < 1) {
+        return res.status(400).json({ success: false, message: "A valid title and category are required." });
+      }
+      const [categories] = await db.query("SELECT id FROM categories WHERE id = ? LIMIT 1", [categoryId]);
+      if (!categories.length) return res.status(400).json({ success: false, message: "Selected category does not exist." });
+
+      const description = String(req.body.description || "").trim();
+      const thumbnailUrl = String(req.body.thumbnailUrl || "").trim();
+      const durationSeconds = Math.max(Number(req.body.durationSeconds || 0), 0);
+      const releaseYear = req.body.releaseYear ? Number(req.body.releaseYear) : null;
+      const tags = parseTags(req.body.tags);
+      const slug = makeSlug(req.body.slug || `${title}-${Date.now()}`);
+      const parsedMetadata = parseExtendedVideoFields(req.body);
+      if (parsedMetadata.error) return res.status(400).json({ success: false, message: parsedMetadata.error });
+      const ext = parsedMetadata.values;
+      const [result] = await db.query(`
+        INSERT INTO videos (
+          title, slug, description, category_id, thumbnail_url, video_url,
+          duration_seconds, duration_label, release_year, age_rating, tags,
+          status, is_featured, sort_order, created_by, content_type, language,
+          is_active, landscape_thumbnail_url, portrait_thumbnail_url,
+          playback_source, youtube_video_id, youtube_reviewed
+        ) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, 'youtube', ?, 0)
+      `, [
+        title, slug, description || null, categoryId, thumbnailUrl || null,
+        durationSeconds, String(req.body.durationLabel || "").trim() || null,
+        releaseYear, String(req.body.ageRating || "").trim() || null,
+        JSON.stringify(tags), req.body.isFeatured ? 1 : 0,
+        Number(req.body.sortOrder || 0), req.user.id, ext.contentType,
+        ext.language, ext.isActive, ext.landscapeThumbnailUrl,
+        ext.portraitThumbnailUrl, youtubeVideoId,
+      ]);
+      return res.status(201).json({ success: true, message: "YouTube video saved as an unpublished draft for review.", videoId: Number(result.insertId) });
+    }
+
+    if (Object.prototype.hasOwnProperty.call(req.body || {}, "playbackSource") ||
+        Object.prototype.hasOwnProperty.call(req.body || {}, "youtubeVideoId")) {
+      return res.status(400).json({ success: false, message: "Hosted video writes cannot change playback source." });
+    }
     const title =
       String(
         req.body.title || ""
@@ -889,6 +1014,9 @@ async function updateVideo(
   res
 ) {
   try {
+    if (!youtubeSchemaIsEnabled() && (req.body?.playbackSource === "youtube" || req.body?.youtubeVideoId)) {
+      return res.status(503).json({ success: false, message: "YouTube catalog setup is not enabled yet." });
+    }
     const id =
       Number(req.params.id);
 
@@ -913,6 +1041,28 @@ async function updateVideo(
 
     const current =
       rows[0];
+    if (current.playback_source === "youtube" && !youtubeSchemaIsEnabled()) {
+      return res.status(503).json({ success: false, message: "YouTube catalog setup is not enabled yet." });
+    }
+    if (req.body?.playbackSource === "youtube" || Object.prototype.hasOwnProperty.call(req.body || {}, "youtubeVideoId")) {
+      return res.status(400).json({ success: false, message: "Use the YouTube draft creation flow; playback source cannot be changed by editing." });
+    }
+    if (current.playback_source === "youtube") {
+      if (!youtubeSchemaIsEnabled()) {
+        return res.status(503).json({ success: false, message: "YouTube catalog setup is not enabled yet." });
+      }
+      if (req.body?.status === "published") {
+        return res.status(403).json({ success: false, message: "YouTube videos require the separate editorial approval workflow before publishing." });
+      }
+      if (Object.prototype.hasOwnProperty.call(req.body || {}, "videoUrl") ||
+          Object.prototype.hasOwnProperty.call(req.body || {}, "playbackSource") ||
+          Object.prototype.hasOwnProperty.call(req.body || {}, "youtubeVideoId")) {
+        return res.status(400).json({ success: false, message: "YouTube source details cannot be changed through the hosted video editor." });
+      }
+      if (req.body?.videoUrl === "" || req.body?.videoUrl === null) {
+        return res.status(400).json({ success: false, message: "YouTube drafts cannot be converted into hosted videos through this editor." });
+      }
+    }
     const parsedMetadata = parseExtendedVideoFields(req.body, current);
     if (parsedMetadata.error) {
       return res.status(400).json({
@@ -1182,4 +1332,5 @@ module.exports = {
   createVideo,
   updateVideo,
   deleteVideo,
+  parseYouTubeId,
 };
