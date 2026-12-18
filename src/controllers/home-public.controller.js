@@ -1,3 +1,4 @@
+const placement = require("../services/content-placement.service");
 const db = require("../config/db");
 // KIDSOTT_HOME_PUBLIC_VISIBILITY_V1
 
@@ -51,7 +52,7 @@ async function getPublicHome(
       ON v.id = hsv.video_id
     INNER JOIN categories c
       ON c.id = v.category_id
-    WHERE v.status = 'published'
+    WHERE v.status = 'published' AND ${placement.regularVideoPredicate('v')}
       AND v.is_active = 1
       AND c.is_active = 1
     ORDER BY

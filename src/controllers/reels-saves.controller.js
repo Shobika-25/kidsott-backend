@@ -1,3 +1,4 @@
+const placement = require("../services/content-placement.service");
 "use strict";
 
 // KIDSOTT_REELS_SAVES_CODE_RELEASE_39F2
@@ -46,12 +47,13 @@ function unavailable(res, error) {
 
 // Match the eligibility requirements of the existing public Reels feed.
 // Do not save a private/draft/inactive Reel or disabled catalog media.
-const eligible = `
+const eligible = () => `
   r.status = 'published' AND r.is_active = 1
   AND c.is_active = 1
   AND (
     (r.source_type = 'catalog'
       AND v.status = 'published' AND v.is_active = 1
+      AND ${placement.reelPlacementPredicate('v')}
       AND v.video_url IS NOT NULL AND CHAR_LENGTH(TRIM(v.video_url)) > 0)
     OR
     (r.source_type = 'upload'
@@ -66,7 +68,7 @@ const joins = `
 
 async function findEligible(id) {
   const [rows] = await db.query(
-    `SELECT r.id ${joins} WHERE r.id = ? AND ${eligible} LIMIT 1`,
+    `SELECT r.id ${joins} WHERE r.id = ? AND ${eligible()} LIMIT 1`,
     [id]
   );
   return rows.length > 0;
@@ -150,7 +152,7 @@ async function getSavedReels(req, res) {
       LEFT JOIN videos v ON r.source_type = 'catalog' AND v.id = r.video_id
       LEFT JOIN categories c ON c.id = CASE
         WHEN r.source_type = 'catalog' THEN v.category_id ELSE r.category_id END
-      WHERE s.user_id = ? AND ${eligible}`;
+      WHERE s.user_id = ? AND ${eligible()}`;
     const [rows] = await db.query(
       `SELECT r.id,
         r.source_type AS sourceType,

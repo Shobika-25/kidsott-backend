@@ -1,3 +1,4 @@
+const placement = require("../services/content-placement.service");
 "use strict";
 
 // KIDSOTT_REELS_COMMENTS_READONLY_B2A
@@ -5,6 +6,12 @@
 // Admin queue is read-only. No comment writes.
 
 const db = require("../config/db");
+const { catalogSchemaEnabled } = require("../services/reels-shorts.service");
+// YouTube Reel comments are not enabled for this rollout.
+const hostedCommentFilter = () => catalogSchemaEnabled() ? `AND NOT EXISTS (
+  SELECT 1 FROM videos v WHERE r.source_type = 'catalog' AND v.id = r.video_id
+    AND v.playback_source = 'youtube'
+)` : '';
 const MAX_ID = 18446744073709551615n;
 
 function hostedOnly() {
@@ -68,6 +75,8 @@ async function getPublicComments(req, res) {
         WHERE r.id = ?
           AND r.status = 'published'
           AND r.is_active = 1
+        ${placement.reelAccessPredicate('r')}
+          ${hostedCommentFilter()}
         LIMIT 1`,
       [id]
     );
@@ -479,6 +488,8 @@ async function submitComment(req, res) {
          FROM reels r
          LEFT JOIN reel_interaction_settings s ON s.reel_id = r.id
         WHERE r.id = ? AND r.status = 'published' AND r.is_active = 1
+        ${placement.reelAccessPredicate('r')}
+        ${hostedCommentFilter()}
         LIMIT 1`,
       [id]
     );

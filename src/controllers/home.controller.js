@@ -1,3 +1,4 @@
+const placement = require("../services/content-placement.service");
 
 
 const pool = require("../config/db");
@@ -85,7 +86,7 @@ async function getVideoIdsBySource(
        FROM videos v
        INNER JOIN categories c ON c.id = v.category_id
        WHERE v.id IN (${placeholders})
-         AND v.status = 'published'
+         AND v.status = 'published' AND ${placement.regularVideoPredicate('v')}
          AND v.is_active = 1
          AND c.is_active = 1`,
       requestedIds,
@@ -111,7 +112,7 @@ async function getVideoIdsBySource(
       sql = `
         SELECT v.id
         FROM videos v
-        WHERE v.status = 'published'
+        WHERE v.status = 'published' AND ${placement.regularVideoPredicate('v')}
           AND v.is_active = 1
           AND EXISTS (
             SELECT 1
@@ -134,7 +135,7 @@ async function getVideoIdsBySource(
       sql = `
         SELECT v.id
         FROM videos v
-        WHERE v.status = 'published'
+        WHERE v.status = 'published' AND ${placement.regularVideoPredicate('v')}
           AND v.is_active = 1
           AND EXISTS (
             SELECT 1
@@ -156,7 +157,7 @@ async function getVideoIdsBySource(
       sql = `
         SELECT v.id
         FROM videos v
-        WHERE v.status = 'published'
+        WHERE v.status = 'published' AND ${placement.regularVideoPredicate('v')}
           AND v.is_active = 1
           AND EXISTS (
             SELECT 1
@@ -190,7 +191,7 @@ async function getVideoIdsBySource(
         LEFT JOIN favorites f
           ON f.video_id = v.id
 
-        WHERE v.status = 'published'
+        WHERE v.status = 'published' AND ${placement.regularVideoPredicate('v')}
           AND v.is_active = 1
           AND EXISTS (
             SELECT 1
@@ -234,7 +235,7 @@ async function getVideoIdsBySource(
         LEFT JOIN favorites f
           ON f.video_id = v.id
 
-        WHERE v.status = 'published'
+        WHERE v.status = 'published' AND ${placement.regularVideoPredicate('v')}
           AND v.is_active = 1
           AND EXISTS (
             SELECT 1
@@ -274,7 +275,7 @@ async function getVideoIdsBySource(
         LEFT JOIN favorites f
           ON f.video_id = v.id
 
-        WHERE v.status = 'published'
+        WHERE v.status = 'published' AND ${placement.regularVideoPredicate('v')}
           AND v.is_active = 1
           AND EXISTS (
             SELECT 1
@@ -315,7 +316,7 @@ async function getVideoIdsBySource(
         LEFT JOIN favorites f
           ON f.video_id = v.id
 
-        WHERE v.status = 'published'
+        WHERE v.status = 'published' AND ${placement.regularVideoPredicate('v')}
           AND v.is_active = 1
           AND EXISTS (
             SELECT 1

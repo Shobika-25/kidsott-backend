@@ -5,6 +5,8 @@
 // Playback authorization will be integrated separately.
 
 const db = require("../config/db");
+const placement = require("../services/content-placement.service");
+const shorts = require("../services/reels-shorts.service");
 
 function parsePagination(query) {
   const rawPage = query.page === undefined
@@ -98,17 +100,19 @@ const fields = `
   r.created_at AS createdAt
 `;
 
-const eligible = `
+const eligible = (schema, mixed) => `
   r.status = 'published'
   AND r.is_active = 1
   AND c.is_active = 1
   AND (
     (
       r.source_type = 'catalog'
+      AND ${placement.reelPlacementPredicate('v')}
       AND v.status = 'published'
       AND v.is_active = 1
-      AND v.video_url IS NOT NULL
-      AND CHAR_LENGTH(TRIM(v.video_url)) > 0
+      AND ((v.video_url IS NOT NULL AND CHAR_LENGTH(TRIM(v.video_url)) > 0
+        ${schema ? "AND COALESCE(v.playback_source, 'hosted') = 'hosted'" : ""})
+        ${mixed ? `OR (${shorts.eligibleYouTube})` : ""})
     )
     OR
     (
@@ -137,6 +141,7 @@ function mapReel(row) {
     isActive: Number(row.isActive) === 1,
     sortOrder: Number(row.sortOrder),
     createdAt: row.createdAt,
+    ...(row.playbackSource ? { playbackSource: row.playbackSource, youtubeVideoId: row.youtubeVideoId || null } : {}),
     ...(Object.prototype.hasOwnProperty.call(row, "videoUrl")
       ? { videoUrl: row.videoUrl || null }
       : {})
@@ -166,13 +171,18 @@ async function getPublishedReels(req, res) {
   }
 
   try {
+    const mixed = shorts.wantsShorts(req.query);
+    const schema = shorts.catalogSchemaEnabled();
+    const filter = eligible(schema, mixed);
     const [rows] = await db.query(
       `SELECT ${fields},
+        ${mixed ? `${shorts.providerFields},` : ""}
         /* KIDSOTT_REELS_PUBLIC_VIDEO_SOURCE_06EE: eligible public feed only */
-        CASE WHEN r.source_type = 'catalog' THEN v.video_url
+        CASE ${mixed ? "WHEN r.source_type = 'catalog' AND v.playback_source = 'youtube' THEN NULL" : ""}
+             WHEN r.source_type = 'catalog' THEN v.video_url
              ELSE r.video_url END AS videoUrl
         ${joins}
-        WHERE ${eligible}
+        WHERE ${filter}
        ORDER BY r.sort_order ASC, r.id DESC
        LIMIT ? OFFSET ?`,
       [pagination.limit, pagination.offset]
@@ -181,7 +191,7 @@ async function getPublishedReels(req, res) {
     const [[totalRow]] = await db.query(
       `SELECT COUNT(*) AS total
        ${joins}
-       WHERE ${eligible}`
+       WHERE ${filter}`
     );
 
     return res.json({
@@ -211,6 +221,7 @@ async function getAdminReels(req, res) {
   try {
     const [rows] = await db.query(
       `SELECT ${fields},
+         ${shorts.catalogSchemaEnabled() ? `${shorts.providerFields},` : ""}
          -- KIDSOTT_REELS_ADMIN_VIDEO_SOURCE_V1
          CASE
            WHEN r.source_type = 'catalog'
@@ -291,9 +302,10 @@ async function createCatalogDraftReel(req, res) {
         v.status,
         v.is_active AS isActive,
         v.video_url AS videoUrl,
+        ${shorts.catalogSchemaEnabled() ? `${shorts.catalogFields},` : ""}
         c.is_active AS categoryActive
       FROM videos v
-      INNER JOIN categories c
+      LEFT JOIN categories c
         ON c.id = v.category_id
       WHERE v.id = ?
       LIMIT 1
@@ -310,31 +322,30 @@ async function createCatalogDraftReel(req, res) {
 
     const video = videos[0];
 
-    if (
-      video.status !== "published" ||
-      Number(video.isActive) !== 1 ||
-      Number(video.categoryActive) !== 1 ||
-      typeof video.videoUrl !== "string" ||
-      !video.videoUrl.trim()
-    ) {
-      return res.status(422).json({
-        success: false,
-        message: "Catalog video is not eligible for Reels."
-      });
+    const eligibility = placement.catalogReelEligibility({
+      ...video, is_active: video.isActive, category_is_active: video.categoryActive,
+      playback_source: video.playbackSource, youtube_video_id: video.youtubeVideoId,
+      youtube_reviewed: video.youtubeReviewed, video_url: video.videoUrl,
+    }, { confirmedYouTubeShort: body.confirmYouTubeShort === true });
+    if (!eligibility.eligible) return res.status(422).json({ success: false, code: eligibility.code, message: eligibility.message });
+    if (video.playbackSource === "youtube" && !shorts.shortWritesEnabled()) {
+      return res.status(409).json({ success: false, code: "SHORTS_MANAGEMENT_DISABLED", message: "YouTube Shorts management is disabled on this backend. Enable the existing Shorts schema and management flags." });
     }
+    const [assigned] = await db.query("SELECT id, status FROM reels WHERE video_id = ? AND source_type = 'catalog' LIMIT 1", [videoId]);
+    if (assigned.length) return res.status(409).json({ success: false, code: "REEL_ALREADY_ASSIGNED", message: `Already assigned to Reel #${assigned[0].id} (${assigned[0].status}). Update its placement instead.`, reelId: String(assigned[0].id), reelStatus: assigned[0].status });
 
+    let requestedPlacement = null;
+    if (placement.enabled()) {
+      requestedPlacement = body.contentPlacement ?? (video.playbackSource === "youtube" ? "reels" : "both");
+      if (!["regular", "reels", "both"].includes(requestedPlacement)) return res.status(400).json({ success: false, code: "PLACEMENT_INVALID", message: "Choose Regular Only, Reels Only or Both." });
+      if (requestedPlacement === "regular") return res.status(422).json({ success: false, code: "REGULAR_ONLY_NO_ASSIGNMENT", message: "Regular Only does not require a Reel assignment. Use content placement management instead." });
+      const [columns] = await db.query("SHOW COLUMNS FROM reels LIKE 'requested_content_placement'");
+      if (!columns.length) return res.status(503).json({ success: false, code: "PLACEMENT_SCHEMA_REQUIRED", message: "Apply the reviewed placement migration before assigning placement." });
+    }
     const [result] = await db.query(
-      `
-      INSERT INTO reels (
-        source_type,
-        video_id,
-        status,
-        is_active,
-        sort_order
-      )
-      VALUES ('catalog', ?, 'draft', 0, 0)
-      `,
-      [videoId]
+      `INSERT INTO reels (source_type, video_id, status, is_active, sort_order${placement.enabled() ? ", requested_content_placement" : ""})
+       VALUES ('catalog', ?, 'draft', 0, 0${placement.enabled() ? ", ?" : ""})`,
+      placement.enabled() ? [videoId, requestedPlacement] : [videoId]
     );
 
     return res.status(201).json({
@@ -352,7 +363,8 @@ async function createCatalogDraftReel(req, res) {
     if (error.code === "ER_DUP_ENTRY") {
       return res.status(409).json({
         success: false,
-        message: "This video is already linked to Reels."
+        code: "REEL_ALREADY_ASSIGNED",
+        message: "This video is already linked to Reels. Refresh the assignment inventory to edit its placement."
       });
     }
 
@@ -411,14 +423,13 @@ async function eligibleForPublication(conn, reel, overrideCategory) {
   if (reel.sourceType === "catalog") {
     const [rows] = await conn.query(
       `SELECT v.status, v.is_active AS isActive, v.video_url AS videoUrl,
+         ${shorts.catalogSchemaEnabled() ? `${shorts.catalogFields},` : ""}
          c.is_active AS categoryActive
        FROM videos v INNER JOIN categories c ON c.id = v.category_id
        WHERE v.id = ? LIMIT 1`, [reel.videoId]
     );
     const v = rows[0];
-    return Boolean(v && v.status === "published" &&
-      Number(v.isActive) === 1 && Number(v.categoryActive) === 1 &&
-      typeof v.videoUrl === "string" && v.videoUrl.trim());
+    return shorts.catalogPlayable(v, shorts.shortWritesEnabled());
   }
   if (reel.sourceType !== "upload") return false;
   const categoryId = overrideCategory || reel.categoryId;
@@ -560,6 +571,14 @@ async function changeReelVisibility(req, res) {
       "UPDATE reels SET status = ?, is_active = ? WHERE id = ?",
       [status, active, id]
     );
+    if (placement.enabled() && reel.sourceType === "catalog" && active === 1) {
+      const [preferences] = await conn.query("SELECT requested_content_placement FROM reels WHERE id = ?", [id]);
+      const requested = preferences[0]?.requested_content_placement;
+      if (["reels", "both"].includes(requested)) {
+        await conn.query("UPDATE videos SET content_placement = ? WHERE id = ?", [requested, reel.videoId]);
+        await conn.query("UPDATE reels SET requested_content_placement = NULL WHERE id = ?", [id]);
+      }
+    }
     await conn.commit(); transaction = false;
     res.set("Cache-Control", "no-store");
     return res.json({ success: true, data: { id: String(id), status, isActive: active === 1 } });
