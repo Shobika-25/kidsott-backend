@@ -1,3 +1,4 @@
+const placement = require("../services/content-placement.service");
 // KIDSOTT_VIDEO_METADATA_WRITE_V1
 // KIDSOTT_VIDEO_METADATA_READ_V1
 const db =
@@ -446,6 +447,7 @@ async function getVideos(
       ).trim();
 
     const conditions = [
+      placement.regularVideoPredicate("v"),
       "v.status = 'published'",
       "v.is_active = 1",
       "c.is_active = 1",

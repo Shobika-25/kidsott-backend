@@ -1,3 +1,4 @@
+const placement = require("../services/content-placement.service");
 // KIDSOTT_LIBRARY_VISIBILITY_V1
 ﻿const db =
   require("../config/db");
@@ -47,7 +48,7 @@ async function videoExists(
    INNER JOIN categories c
      ON c.id = v.category_id
    WHERE v.id = ?
-     AND v.status = 'published'
+     AND v.status = 'published' AND ${placement.regularVideoPredicate('v')}
      AND v.is_active = 1
      AND c.is_active = 1
         LIMIT 1
@@ -83,7 +84,7 @@ async function fetchFavorites(
             v.category_id
 
         WHERE f.user_id = ?
-     AND v.status = 'published'
+     AND v.status = 'published' AND ${placement.regularVideoPredicate('v')}
      AND v.is_active = 1
      AND c.is_active = 1
 
@@ -142,7 +143,7 @@ async function fetchHistory(
             v.category_id
 
         WHERE h.user_id = ?
-     AND v.status = 'published'
+     AND v.status = 'published' AND ${placement.regularVideoPredicate('v')}
      AND v.is_active = 1
      AND c.is_active = 1
 

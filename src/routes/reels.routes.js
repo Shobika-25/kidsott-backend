@@ -46,6 +46,10 @@ router.use((req, res, next) => {
 });
 
 // KIDSOTT_REELS_CATALOG_DRAFT_V1
+const contentPlacement = require("../controllers/content-placement.controller");
+router.get("/admin/content-placement", authenticate, requireAdmin, contentPlacement.list);
+router.put("/admin/content-placement/:id", authenticate, requireAdmin, contentPlacement.update);
+
 router.post(
   "/admin/catalog-draft",
   authenticate,

@@ -1,3 +1,4 @@
+const placement = require("../services/content-placement.service");
 "use strict";
 
 // KIDSOTT_REELS_ENGAGEMENT_B1
@@ -77,6 +78,7 @@ async function publishedReel(id) {
       WHERE r.id = ?
         AND r.status = 'published'
         AND r.is_active = 1
+        ${placement.reelAccessPredicate('r')}
       LIMIT 1`,
     [id]
   );
