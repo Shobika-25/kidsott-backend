@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { isClearlyInScope, classifyRequest, parseModelResult, SCOPE_MESSAGE } = require("../src/services/assistant-safety.service");
+const { isClearlyInScope, classifyRequest, selectRelevantFaqs, parseModelResult, SCOPE_MESSAGE } = require("../src/services/assistant-safety.service");
 
 test("allows catalog, app guidance, and drawing requests", () => {
   for (const text of [
@@ -71,6 +71,88 @@ test("backend assigns constrained intent categories", () => {
   assert.match(require("../src/services/assistant-safety.service").outOfScopeResponse("What is your name?"), /Tropi/i);
   assert.match(require("../src/services/assistant-safety.service").outOfScopeResponse("What is your name?"), /Tropi/i);
   assert.equal(classifyRequest("Contact support"), "handoff");
+});
+
+test("open-ended learning starters are allowed and classified as learning", () => {
+  for (const phrase of ["Teach me something new", "Can you teach me anything new?", "Teach us something interesting"]) {
+    assert.equal(isClearlyInScope(phrase), true, phrase);
+    assert.equal(classifyRequest(phrase), "learning", phrase);
+  }
+  assert.equal(isClearlyInScope("Tell me the election news"), false);
+});
+
+test("simple follow-ups inherit only the previous allowed topic, never a blocked one", () => {
+  const safety = require("../src/services/assistant-safety.service");
+  assert.equal(safety.resolveRequestIntent("Why?", [{ role: "user", content: "Teach me about planets" }]), "learning");
+  assert.equal(safety.resolveRequestIntent("Tell me more", [{ role: "user", content: "Find an animal story" }]), "catalog_recommendation");
+  assert.equal(safety.resolveRequestIntent("Why?", [{ role: "user", content: "Explain the election" }]), "out_of_scope");
+  assert.equal(safety.resolveRequestIntent("Explain the election", [{ role: "user", content: "Teach me about planets" }]), "out_of_scope");
+  // "What is the capital?" is independently allowed as a simple learning
+  // question; history must not be what makes it allowed.
+  assert.equal(safety.resolveRequestIntent("What is the capital?", []), "learning");
+  assert.equal(safety.resolveRequestIntent("What is the capital?", [{ role: "user", content: "Teach me about planets" }]), "learning");
+});
+
+test("learning intent does not return an unrelated canned alphabet lesson", () => {
+  const safety = require("../src/services/assistant-safety.service");
+  assert.equal(safety.directSafeResponse("learning"), null);
+  assert.match(safety.learningUnavailableResponse().message, /temporarily unavailable/i);
+});
+
+test("the three reported child prompts stay in scope with safe fallback responses", () => {
+  const safety = require("../src/services/assistant-safety.service");
+  const prompts = [
+    ["Teach me the alphabet", "learning"],
+    ["Find a short animal story", "catalog_recommendation"],
+    ["Where can I read KidsOTT terms?", "faq"],
+  ];
+  for (const [message, intent] of prompts) {
+    assert.equal(safety.isClearlyInScope(message), true, message);
+    assert.equal(safety.classifyRequest(message), intent, message);
+  }
+  assert.equal(safety.directSafeResponse("learning"), null);
+  assert.equal(safety.isClearlyInScope("Help me with my math homework"), false);
+});
+
+test("greetings receive a friendly Tropi introduction rather than an out-of-scope refusal", () => {
+  for (const phrase of ["Hi", "Hello!", "Hey Tropi", "Good morning"]) {
+    const intent = classifyRequest(phrase);
+    assert.equal(intent, "greeting", phrase);
+    assert.equal(isClearlyInScope(phrase), true, phrase);
+    assert.match(require("../src/services/assistant-safety.service").directSafeResponse(intent).message, /Tropi/);
+  }
+});
+
+test("drawing lessons are classified as drawing before generic learning", () => {
+  assert.equal(classifyRequest("Can u teach me drawings"), "drawing_art");
+  assert.equal(classifyRequest("Teach me how to draw a butterfly"), "drawing_art");
+});
+
+test("KidsOTT terms questions are FAQ requests and select only relevant approved FAQ entries", () => {
+  const question = "Where can I read KidsOTT terms?";
+  assert.equal(isClearlyInScope(question), true);
+  assert.equal(classifyRequest(question), "faq");
+  const rows = [
+    { question: "How do I download videos?", answer: "Open Downloads." },
+    { question: "Where can I read the terms and conditions?", answer: "Open Help & Support and choose Terms." },
+    { question: "How do subscriptions work?", answer: "Ask a parent before subscribing." },
+  ];
+  assert.deepEqual(selectRelevantFaqs(question, rows), [rows[1]]);
+  assert.deepEqual(selectRelevantFaqs("Where can I read the terms and conditions?", rows), [rows[1]]);
+  assert.deepEqual(selectRelevantFaqs(question, []), []);
+});
+
+test("policy location questions give a specific Help & Support handoff without inventing policy text", () => {
+  const safety = require("../src/services/assistant-safety.service");
+  for (const question of ["Where can I read KidsOTT terms?", "Where do I find the privacy policy?", "How can I view the terms and conditions?"]) {
+    assert.equal(safety.classifyRequest(question), "faq", question);
+    assert.equal(safety.isPolicyLocationRequest(question), true, question);
+  }
+  const response = safety.policyLocationResponse();
+  assert.match(response.message, /Help & Support/);
+  assert.match(response.message, /ask a parent or contact KidsOTT support/i);
+  assert.deepEqual(response.actions, ["help_support", "ask_parent", "contact_support"]);
+  assert.equal(safety.isPolicyLocationRequest("What are the exact KidsOTT subscription terms?"), false);
 });
 
 test("identity questions identify the assistant as Tropi", () => {
