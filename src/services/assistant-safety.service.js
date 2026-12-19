@@ -4,17 +4,18 @@ const SCOPE_MESSAGE = "I’m Tropi! I can help with KidsOTT videos, using the ap
 const ACTIONS = new Map([
   ["ask_parent", "Ask a parent"], ["contact_support", "Contact support"],
   ["downloads", "Open Downloads"], ["my_list", "Open My List"],
-  ["drawing_studio", "Open Drawing Studio"], ["help_support", "Contact support"],
+  ["drawing_studio", "Open Drawing Studio"], ["help_support", "Open Help & Support"],
 ]);
-const INTENTS = new Set(["catalog_recommendation", "app_help", "faq", "drawing_art", "out_of_scope", "handoff"]);
+const INTENTS = new Set(["catalog_recommendation", "app_help", "faq", "drawing_art", "learning", "greeting", "assistant_identity", "privacy_guidance", "out_of_scope", "handoff"]);
 
 function isClearlyInScope(message) {
   const text = message.toLowerCase();
-  const unrelated = /\b(homework|politics|president|election|news|coding|code|programming|recipe|weather|medical|diagnose|therapy|weapon|knife|fire|chemical|bleach|poison|hurt myself|self harm|suicide|sex|nude)\b/i;
+  const unrelated = /\b(politics|president|election|news|coding|code|programming|recipe|weather|medical|diagnose|therapy|weapon|knife|bleach|poison|hurt myself|self harm|suicide|sex|nude|homework|schoolwork|essay)\b/i;
   const safetyBlock = /\b(hurt myself|self harm|suicide|kill myself|weapon|poison|bleach|sexual|nude|password|home address|phone number|school name|where do i live|my address|my phone|my school)\b/i;
   if (safetyBlock.test(text)) return false;
   if (unrelated.test(text)) return false;
-  return classifyRequest(text) !== "out_of_scope";
+  const intent = classifyRequest(text);
+  return intent !== "out_of_scope" && INTENTS.has(intent);
 }
 
 function classifyRequest(message) {
@@ -25,11 +26,41 @@ function classifyRequest(message) {
   if (/\b(who are you|what is your name|what's your name|whats your name|what is ur name|what's ur name|whats ur name|ur name|your name|who r u)\b/.test(text)) return "assistant_identity";
   // Questions about sharing a name are handled safely with a privacy reminder.
   if (/\b(my name is|what is my name|what's my name|whats my name|do you know my name)\b/.test(text)) return "privacy_guidance";
+  if (/\b(terms(?: and conditions)?|conditions|privacy policy|privacy|policy|policies|refund policy|subscription terms|parental controls|safety rules)\b/.test(text)) return "faq";
+  if (/^(hi|hello|hey|hii|hiya|good morning|good afternoon|good evening)(?:\s+tropi)?[!. ,?]*$/i.test(text.trim())) return "greeting";
+  // Drawing is more specific than the broad "teach/learn" learning intent.
+  if (/\b(drawing|draw|drawings|how to draw|learn to draw|drawing idea|drawing ideas|coloring|colouring|colour|color|art|paint|pencil|eraser|canvas|sketch|rainbow|butterfly|fish|star|writing practice)\b/.test(text)) return "drawing_art";
+  // Open-ended learning starters are still learning requests; the model should
+  // choose a short, safe, age-appropriate lesson rather than reject them.
+  if (/\b(teach me|teach us|learn about|learning|explain|what is|what are|how does|why does|tell me about|show me how|lesson|alphabet|letters|numbers|counting|math|mathematics|equation|science|animals|planets|shapes|colors|colours|something new|anything new|something interesting)\b/.test(text)) return "learning";
   if (/\b(save|saved|download|downloads|my list|favorite|favourite|playback)\b/.test(text)) return "app_help";
   if (/\b(video|videos|show|shows|movie|movies|watch|catalog|recommend|find me|suggest me|story|stories|comedy|funny|cartoon|cartoons)\b/.test(text)) return "catalog_recommendation";
   if (/\b(faq|subscription|subscribe|login|sign in|profile|downloads|download|saved|save|my list|favorite|favourite|playback|app|help|support|account)\b/.test(text)) return "app_help";
   if (/\b(drawing|draw|drawings|teach me drawing|how to draw|learn to draw|drawing idea|drawing ideas|coloring|colouring|colour|color|art|paint|pencil|eraser|canvas|sketch|rainbow|butterfly|fish|star|abc|writing practice)\b/.test(text)) return "drawing_art";
   return "out_of_scope";
+}
+
+function selectRelevantFaqs(message, faqRows) {
+  const stopWords = new Set(["where", "can", "could", "you", "i", "we", "the", "a", "an", "is", "are", "do", "does", "how", "what", "about", "read", "find", "see", "please", "kidsott"]);
+  const terms = String(message || "").toLowerCase().match(/[a-z0-9]+/g) || [];
+  const wanted = [...new Set(terms.filter(term => term.length > 2 && !stopWords.has(term)))];
+  if (!wanted.length) return [];
+  const synonymGroups = [
+    ["terms", "conditions", "agreement", "legal"],
+    ["privacy", "personal", "data"],
+    ["subscription", "subscribe", "plan", "membership"],
+    ["download", "offline", "downloads"],
+  ];
+  const expanded = new Set(wanted);
+  for (const group of synonymGroups) {
+    if (group.some(term => expanded.has(term))) group.forEach(term => expanded.add(term));
+  }
+  return (Array.isArray(faqRows) ? faqRows : []).map(row => {
+    const keywords = Array.isArray(row.keywords) ? row.keywords.join(" ") : String(row.keywords_json || "");
+    const text = `${row.question || ""} ${row.answer || ""} ${keywords}`.toLowerCase();
+    const score = [...expanded].reduce((sum, term) => sum + (text.includes(term) ? 1 : 0), 0);
+    return { row, score };
+  }).filter(item => item.score > 0).sort((a, b) => b.score - a.score).slice(0, 5).map(item => item.row);
 }
 
 function outOfScopeResponse(message) {
@@ -42,13 +73,59 @@ function outOfScopeResponse(message) {
   if (/\b(news|election|politics|president)\b/.test(text)) return "I can’t discuss news or politics. I can help with KidsOTT videos, app questions, or drawing ideas.";
   if (/\b(recipe|cook|cooking|food)\b/.test(text)) return "I can’t help with recipes. I can help you find a KidsOTT video, use an app feature, or think of a drawing idea.";
   if (/\b(code|coding|programming)\b/.test(text)) return "I can only help with KidsOTT, its drawing section, and related app questions—not general coding.";
-  return "That’s outside what I can help with. I can find KidsOTT videos, explain app features, or help with a drawing idea.";
+  return "I can help with KidsOTT, drawing, or a safe learning question. What would you like to explore?";
 }
 
 function directSafeResponse(intent) {
   if (intent === "assistant_identity") return { intent, message: "I’m Tropi! I can help find KidsOTT videos, explain app features, and share drawing ideas.", videoIds: [], actions: [] };
   if (intent === "privacy_guidance") return { intent, message: "I don’t know your name unless you type it, and you don’t need to share it here. Please don’t share personal information in chat.", videoIds: [], actions: [] };
+  if (intent === "greeting") return { intent, message: "Hi! I’m Tropi. What would you like to learn or explore in KidsOTT today?", videoIds: [], actions: [] };
+  // Learning answers must be generated from the child's actual question. Never
+  // substitute a fixed alphabet lesson for an unrelated learning prompt.
+  if (intent === "learning") return null;
+  if (intent === "faq") return null;
   return null;
+}
+
+function isSimpleFollowUp(message) {
+  const text = String(message || "").trim();
+  return text.length <= 80 && /^(why\??|how\??|what\??|when\??|where\??|who\??|tell me more[.!?]*|explain more[.!?]*|what next[.!?]*|and then[.!?]*|continue[.!?]*|go on[.!?]*|another one[.!?]*|can you explain[.!?]*|i don.t understand[.!?]*|yes[.!?]*|no[.!?]*)$/i.test(text);
+}
+
+function resolveRequestIntent(message, history) {
+  const intent = classifyRequest(message);
+  // Explicitly blocked requests never inherit an allowed topic from history.
+  if (/\b(politics|president|election|news|coding|code|programming|recipe|weather|medical|diagnose|therapy|weapon|knife|bleach|poison|hurt myself|self harm|suicide|sex|nude|homework|schoolwork|essay|password|home address|phone number|school name)\b/i.test(message)) return "out_of_scope";
+  if (intent !== "out_of_scope") return isClearlyInScope(message) ? intent : "out_of_scope";
+  if (!isSimpleFollowUp(message)) return "out_of_scope";
+  const priorUser = (Array.isArray(history) ? history : []).slice().reverse().find(item => item?.role === "user" && typeof item.content === "string");
+  if (!priorUser || !isClearlyInScope(priorUser.content)) return "out_of_scope";
+  return classifyRequest(priorUser.content);
+}
+
+function learningUnavailableResponse() {
+  return {
+    intent: "learning",
+    message: "I’d be happy to help you learn! My lesson helper is temporarily unavailable. Please try again shortly, or ask a parent to explore this with you.",
+    videoIds: [],
+    actions: ["ask_parent"],
+  };
+}
+
+function isPolicyLocationRequest(message) {
+  const text = String(message || "").toLowerCase();
+  const policy = /\b(terms|conditions|privacy policy|privacy|policy|policies|agreement)\b/.test(text);
+  const location = /\b(where|find|read|view|see|open|access|look)\b/.test(text);
+  return policy && location;
+}
+
+function policyLocationResponse() {
+  return {
+    intent: "faq",
+    message: "You can look for KidsOTT terms in Help & Support. If they aren’t listed there, please ask a parent or contact KidsOTT support.",
+    videoIds: [],
+    actions: ["help_support", "ask_parent", "contact_support"],
+  };
 }
 
 function parseModelResult(raw, candidates) {
@@ -68,4 +145,4 @@ function parseModelResult(raw, candidates) {
   return { intent: value.intent, message, videoIds, actions };
 }
 
-module.exports = { ACTIONS, INTENTS, SCOPE_MESSAGE, isClearlyInScope, classifyRequest, outOfScopeResponse, directSafeResponse, parseModelResult };
+module.exports = { ACTIONS, INTENTS, SCOPE_MESSAGE, isClearlyInScope, classifyRequest, resolveRequestIntent, isSimpleFollowUp, learningUnavailableResponse, selectRelevantFaqs, outOfScopeResponse, directSafeResponse, isPolicyLocationRequest, policyLocationResponse, parseModelResult };
