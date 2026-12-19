@@ -282,10 +282,56 @@ async function getAdminEngagement(req, res) {
   }
 }
 
+// Admin-only per-Reel opt-in. Public Like writes remain subject to the global
+// KIDSOTT_REELS_LIKE_WRITES_ENABLED safety gate.
+async function setAdminLikesEnabled(req, res) {
+  const id = checkId(req, res);
+  if (!id) return;
+
+  if (typeof req.body?.enabled !== "boolean") {
+    return res.status(400).json({
+      success: false,
+      message: "enabled must be true or false."
+    });
+  }
+
+  if (!hostedDatabaseReady()) return unavailable(res);
+
+  try {
+    const [rows] = await db.query(
+      "SELECT id, status, is_active AS isActive FROM reels WHERE id = ? LIMIT 1",
+      [id]
+    );
+    const reel = rows[0];
+
+    if (!reel) {
+      return res.status(404).json({ success: false, message: "Reel not found." });
+    }
+    if (reel.status !== "published" || Number(reel.isActive) !== 1) {
+      return res.status(409).json({
+        success: false,
+        message: "Publish and activate the Reel before changing its Like setting."
+      });
+    }
+
+    await db.query(
+      `INSERT INTO reel_interaction_settings (reel_id, likes_enabled, comments_enabled)
+       VALUES (?, ?, 0)
+       ON DUPLICATE KEY UPDATE likes_enabled = VALUES(likes_enabled)`,
+      [id, req.body.enabled ? 1 : 0]
+    );
+
+    return res.json({ success: true, reelId: id, likesEnabled: req.body.enabled });
+  } catch (error) {
+    return databaseError(res, error);
+  }
+}
+
 module.exports = {
   getEngagement,
   getMyLike,
   putLike,
   deleteLike,
-  getAdminEngagement
+  getAdminEngagement,
+  setAdminLikesEnabled
 };
