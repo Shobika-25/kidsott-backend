@@ -95,6 +95,13 @@ router.get(
   reelsEngagement.getAdminEngagement
 );
 
+router.put(
+  "/admin/:id/likes",
+  authenticate,
+  requireAdmin,
+  reelsEngagement.setAdminLikesEnabled
+);
+
 router.get(
   "/:id/engagement",
   reelsEngagement.getEngagement
