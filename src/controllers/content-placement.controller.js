@@ -21,8 +21,11 @@ exports.list = async (req, res, next) => {
     if (!await ready(res)) return;
     const [videos] = await db.query(`SELECT v.id, v.title, v.content_placement AS contentPlacement,
       r.id AS reelId, r.status AS reelStatus, r.is_active AS reelActive,
-      r.requested_content_placement AS requestedPlacement FROM videos v
-      LEFT JOIN reels r ON r.video_id = v.id AND r.source_type = 'catalog' ORDER BY v.id DESC`);
+      COALESCE(s.likes_enabled, 0) AS likesEnabled
+      FROM videos v
+      LEFT JOIN reels r ON r.video_id = v.id AND r.source_type = 'catalog'
+      LEFT JOIN reel_interaction_settings s ON s.reel_id = r.id
+      ORDER BY v.id DESC`);
     res.json({ success: true, videos });
   } catch (error) { next(error); }
 };
