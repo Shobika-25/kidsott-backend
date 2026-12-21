@@ -133,10 +133,14 @@ async function postAssistantMessage(req, res) {
     let raw = await provider.generate(system + drawingInstructions, input);
     let result = safety.parseModelResult(raw, candidates, requestIntent);
     if (drawingSubject && (!result || !safety.matchesDrawingSubject(result.message, drawingSubject))) {
+      console.warn("ASSISTANT_RESPONSE_REJECTED", JSON.stringify({ intent: requestIntent, reason: !result ? "invalid_or_empty_response" : "drawing_subject_mismatch", attempt: 1, responseLength: typeof raw === "string" ? raw.length : 0 }));
       // Retry once with the original request, never with an unrelated answer.
       raw = await provider.generate(system + drawingInstructions + '\nThe previous attempt did not answer the requested drawing subject. Answer that subject directly.', input);
       result = safety.parseModelResult(raw, candidates, requestIntent);
-      if (!result || !safety.matchesDrawingSubject(result.message, drawingSubject)) return drawingUnavailable();
+      if (!result || !safety.matchesDrawingSubject(result.message, drawingSubject)) {
+        console.warn("ASSISTANT_RESPONSE_REJECTED", JSON.stringify({ intent: requestIntent, reason: !result ? "invalid_or_empty_response" : "drawing_subject_mismatch", attempt: 2, responseLength: typeof raw === "string" ? raw.length : 0 }));
+        return drawingUnavailable();
+      }
     }
     if (!result || result.intent === "out_of_scope") {
       if (requestIntent === "catalog_recommendation") {

@@ -107,7 +107,8 @@ function drawingSubject(message, history = []) {
   const previous = history.slice().reverse().find(item => item?.role === "user" && typeof item.content === "string" && !isSimpleFollowUp(item.content));
   const topic = isSimpleFollowUp(message) ? previous?.content || "" : message;
   const match = topic.match(/\b(?:draw|drawing|sketch|paint|color|colour)\s+(?:(?:a|an|the)\s+)?(.+?)[?.!]*$/i);
-  return match ? match[1].trim().toLowerCase().slice(0, 120) : "";
+  const trailing = topic.match(/\b(?:help me (?:with )?)?(?:an? |the )?([a-z][a-z -]*?)\s+(?:drawing|sketch)(?:\s+please)?[?.!]*$/i);
+  return (match?.[1] || trailing?.[1] || "").trim().toLowerCase().slice(0, 120);
 }
 
 function matchesDrawingSubject(message, subject) {
