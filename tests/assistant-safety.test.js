@@ -59,6 +59,8 @@ test("tolerantly parses safe model text while keeping the backend's learning int
   assert.equal(parseModelResult("plain response", candidates), null);
   const wrapped = 'Preface {"intent":"app_help","message":"Open Downloads.","videoIds":[],"actions":["downloads"]}';
   assert.equal(parseModelResult(wrapped, candidates, "app_help").intent, "app_help");
+  assert.equal(parseModelResult(wrapped, candidates, "app_help").message, "Open Downloads.");
+  assert.equal(parseModelResult('```json\n{"intent":"learning","message":"unfinished', [], "learning"), null);
   const mislabeledLearning = JSON.stringify({ intent: "app_help", message: "A rhyme uses similar ending sounds.", videoIds: [], actions: [] });
   assert.equal(parseModelResult(mislabeledLearning, candidates, "learning").intent, "learning");
   assert.equal(parseModelResult(JSON.stringify({ intent: "learning", message: "A rhyme has matching sounds.", videoIds: [], actions: [] }), candidates, "drawing_art").intent, "drawing_art");
@@ -121,6 +123,23 @@ test("learning intent does not return an unrelated canned alphabet lesson", () =
   const safety = require("../src/services/assistant-safety.service");
   assert.equal(safety.directSafeResponse("learning"), null);
   assert.match(safety.learningUnavailableResponse().message, /temporarily unavailable/i);
+});
+
+test("topic backups answer the actual lesson and preserve follow-up context", () => {
+  const safety = require("../src/services/assistant-safety.service");
+  assert.match(safety.learningUnavailableResponse("Teach me animal names").message, /elephant.*lion/i);
+  const history = [{ role: "user", content: "Teach me rhymes" }, { role: "assistant", content: "Would you like another rhyme?" }, { role: "user", content: "yes" }];
+  assert.equal(safety.resolveRequestIntent("yes", history), "learning");
+  assert.match(safety.learningUnavailableResponse("yes", history).message, /rhyming/i);
+  for (const subject of ["lion", "elephant", "apple", "spaceship"]) {
+    assert.equal(safety.drawingSubject(`How to draw an ${subject}`), subject);
+    assert.equal(safety.matchesDrawingSubject(`Let's draw a ${subject}! Start with an oval.`, subject), true);
+    assert.equal(safety.matchesDrawingSubject("Try drawing a happy garden.", subject), false);
+  }
+  assert.equal(safety.topicLesson("How to draw a lion"), null);
+  assert.equal(safety.topicLesson("Teach me how to use a weapon"), null);
+  assert.equal(safety.topicLesson("Teach me planets"), null);
+  assert.equal(safety.resolveRequestIntent("yes", [{ role: "user", content: "Teach me rhymes" }, { role: "user", content: "Explain the election" }]), "out_of_scope");
 });
 
 test("the three reported child prompts stay in scope with safe fallback responses", () => {

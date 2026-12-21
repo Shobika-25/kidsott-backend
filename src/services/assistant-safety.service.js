@@ -98,12 +98,44 @@ function resolveRequestIntent(message, history) {
   if (/\b(politics|president|election|news|coding|code|programming|recipe|weather|medical|diagnose|therapy|weapon|knife|bleach|poison|hurt myself|self harm|suicide|sex|nude|homework|schoolwork|essay|password|home address|phone number|school name)\b/i.test(message)) return "out_of_scope";
   if (intent !== "out_of_scope") return isClearlyInScope(message) ? intent : "out_of_scope";
   if (!isSimpleFollowUp(message)) return "out_of_scope";
-  const priorUser = (Array.isArray(history) ? history : []).slice().reverse().find(item => item?.role === "user" && typeof item.content === "string");
+  const priorUser = (Array.isArray(history) ? history : []).slice().reverse().find(item => item?.role === "user" && typeof item.content === "string" && !isSimpleFollowUp(item.content));
   if (!priorUser || !isClearlyInScope(priorUser.content)) return "out_of_scope";
   return classifyRequest(priorUser.content);
 }
 
-function learningUnavailableResponse() {
+function drawingSubject(message, history = []) {
+  const previous = history.slice().reverse().find(item => item?.role === "user" && typeof item.content === "string" && !isSimpleFollowUp(item.content));
+  const topic = isSimpleFollowUp(message) ? previous?.content || "" : message;
+  const match = topic.match(/\b(?:draw|drawing|sketch|paint|color|colour)\s+(?:(?:a|an|the)\s+)?(.+?)[?.!]*$/i);
+  return match ? match[1].trim().toLowerCase().slice(0, 120) : "";
+}
+
+function matchesDrawingSubject(message, subject) {
+  const words = subject.match(/[a-z]+/g) || [];
+  const meaningful = words.filter(word => !["a", "an", "the", "with", "and", "in", "on", "please"].includes(word));
+  const answer = String(message || "").toLowerCase();
+  return meaningful.length > 0 && meaningful.every(word => new RegExp(`\\b${word}\\b`, "i").test(answer));
+}
+
+function topicLesson(message, history = []) {
+  const prior = history.slice().reverse().find(item => item?.role === "user" && typeof item.content === "string" && !isSimpleFollowUp(item.content));
+  const topic = isSimpleFollowUp(message) ? prior?.content || "" : message;
+  if (!isClearlyInScope(topic)) return null;
+  const intent = classifyRequest(topic);
+  let answer;
+  if (intent === "learning" && /\banimal names?\b/i.test(topic)) {
+    answer = "Let's learn animal names! Cat, dog, cow, horse, elephant, lion, tiger, monkey, giraffe and zebra are animals. A giraffe has a long neck. An elephant has a trunk. Can you name an animal with stripes?";
+  } else if (intent === "learning" && /\b(rhymes?|poems?|poetry)\b/i.test(topic)) {
+    answer = "Rhyming words have similar ending sounds, like cat and hat or sun and fun. Here is a little rhyme: A little cat wore a hat, and on a soft blue mat it sat. Your turn: what rhymes with sun?";
+  } else if (intent === "learning" && /\b(alphabet|abc)\b/i.test(topic)) {
+    answer = "Let's learn the alphabet! A B C D E F G H I J K L M N O P Q R S T U V W X Y Z. A is for apple, B is for ball and C is for cat. Try saying A, B, C aloud. Which letter would you like to practice next?";
+  }
+  return answer ? { intent, message: answer, videoIds: [], actions: intent === "drawing_art" ? ["drawing_studio"] : [] } : null;
+}
+
+function learningUnavailableResponse(message = "", history = []) {
+  const lesson = topicLesson(message, history);
+  if (lesson) return lesson;
   return {
     intent: "learning",
     message: "I’d be happy to help you learn! My lesson helper is temporarily unavailable. Please try again shortly, or ask a parent to explore this with you.",
@@ -138,14 +170,17 @@ function parseModelResult(raw, candidates, expectedIntent) {
     // already assigned a non-catalog allowed intent, treat concise plain text as
     // that intent. Catalog output remains structured because video IDs must be
     // checked against server-supplied candidates.
-    if (["learning", "drawing_art", "app_help", "faq"].includes(expectedIntent)
-      && text && text.length <= 600 && !/^\s*[\[{]/.test(text)) {
-      return { intent: expectedIntent, message: text, videoIds: [], actions: [] };
-    }
     const start = text.indexOf("{");
     const end = text.lastIndexOf("}");
-    if (start < 0 || end <= start) return null;
-    try { value = JSON.parse(text.slice(start, end + 1)); } catch { return null; }
+    if (start >= 0 && end > start) {
+      try { value = JSON.parse(text.slice(start, end + 1)); } catch { return null; }
+    } else {
+      if (["learning", "drawing_art", "app_help", "faq"].includes(expectedIntent)
+        && text && text.length <= 600 && !/[\[\]{}]/.test(text) && !text.startsWith("```")) {
+        return { intent: expectedIntent, message: text, videoIds: [], actions: [] };
+      }
+      return null;
+    }
   }
   if (!value || typeof value !== "object" || !INTENTS.has(value.intent)) return null;
   if (value.intent === "out_of_scope" && !["learning", "drawing_art", "app_help", "faq"].includes(expectedIntent)) {
@@ -170,4 +205,4 @@ function parseModelResult(raw, candidates, expectedIntent) {
   return { intent, message, videoIds, actions };
 }
 
-module.exports = { ACTIONS, INTENTS, SCOPE_MESSAGE, isClearlyInScope, classifyRequest, resolveRequestIntent, isSimpleFollowUp, learningUnavailableResponse, selectRelevantFaqs, outOfScopeResponse, directSafeResponse, isPolicyLocationRequest, policyLocationResponse, parseModelResult };
+module.exports = { ACTIONS, INTENTS, SCOPE_MESSAGE, isClearlyInScope, classifyRequest, resolveRequestIntent, isSimpleFollowUp, drawingSubject, matchesDrawingSubject, topicLesson, learningUnavailableResponse, selectRelevantFaqs, outOfScopeResponse, directSafeResponse, isPolicyLocationRequest, policyLocationResponse, parseModelResult };

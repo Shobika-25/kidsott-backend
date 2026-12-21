@@ -59,8 +59,8 @@ test("safe learning and policy-location answers work when the LLM provider is un
   let res = await ask("Teach me the alphabet");
   assert.equal(res.statusCode, 200);
   assert.equal(res.body.intent, "learning");
-  assert.match(res.body.message, /temporarily unavailable/i);
-  assert.doesNotMatch(res.body.message, /26 letters/i);
+  assert.match(res.body.message, /A B C D E F/);
+  assert.doesNotMatch(res.body.message, /temporarily unavailable/i);
 
   res = await ask("Where can I read KidsOTT terms?");
   assert.equal(res.statusCode, 200);
@@ -107,4 +107,33 @@ test("app-specific questions without a provider use safe parent/support handoff"
   assert.equal(res.statusCode, 200);
   assert.equal(res.body.intent, "handoff");
   assert.ok(res.body.actions.some(action => action.type === "ask_parent"));
+});
+
+test("reported lessons work without a provider", async () => {
+  for (const [prompt, expected] of [
+    ["Teach me animal names", /elephant.*lion/i],
+    ["Teach me rhymes", /cat.*hat/i],
+  ]) {
+    const res = response();
+    await controller.postAssistantMessage({ body: { message: prompt }, user: { id: prompt }, ip: "test" }, res);
+    assert.equal(res.statusCode, 200);
+    assert.match(res.body.message, expected);
+    assert.doesNotMatch(res.body.message, /temporarily unavailable|garden/i);
+  }
+  const res = response();
+  await controller.postAssistantMessage({ body: { message: "yes", history: [
+    { role: "user", content: "Teach me rhymes" },
+    { role: "assistant", content: "Would you like another rhyme?" },
+    { role: "user", content: "yes" },
+  ] }, user: { id: "follow-up-regression" } }, res);
+  assert.equal(res.body.intent, "learning");
+  assert.match(res.body.message, /rhyming/i);
+});
+
+test("unavailable drawing generation never substitutes a generic garden", async () => {
+  const res = response();
+  await controller.postAssistantMessage({ body: { message: "How to draw an elephant" }, user: { id: "elephant-offline" } }, res);
+  assert.equal(res.body.intent, "drawing_art");
+  assert.match(res.body.message, /couldn't prepare/i);
+  assert.doesNotMatch(res.body.message, /garden|rainbow/i);
 });
