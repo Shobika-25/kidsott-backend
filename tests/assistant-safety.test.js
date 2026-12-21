@@ -59,6 +59,9 @@ test("tolerantly parses safe model text while keeping the backend's learning int
   assert.equal(parseModelResult("plain response", candidates), null);
   const wrapped = 'Preface {"intent":"app_help","message":"Open Downloads.","videoIds":[],"actions":["downloads"]}';
   assert.equal(parseModelResult(wrapped, candidates, "app_help").intent, "app_help");
+  const mislabeledLearning = JSON.stringify({ intent: "app_help", message: "A rhyme uses similar ending sounds.", videoIds: [], actions: [] });
+  assert.equal(parseModelResult(mislabeledLearning, candidates, "learning").intent, "learning");
+  assert.equal(parseModelResult(JSON.stringify({ intent: "learning", message: "A rhyme has matching sounds.", videoIds: [], actions: [] }), candidates, "drawing_art").intent, "drawing_art");
   assert.equal(parseModelResult(JSON.stringify({ intent: "catalog_recommendation", message: "Invented", videoIds: [999] }), candidates, "catalog_recommendation"), null);
 });
 

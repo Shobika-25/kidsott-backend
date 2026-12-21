@@ -148,7 +148,9 @@ function parseModelResult(raw, candidates, expectedIntent) {
     try { value = JSON.parse(text.slice(start, end + 1)); } catch { return null; }
   }
   if (!value || typeof value !== "object" || !INTENTS.has(value.intent)) return null;
-  if (value.intent === "out_of_scope") return { intent: "out_of_scope" };
+  if (value.intent === "out_of_scope" && !["learning", "drawing_art", "app_help", "faq"].includes(expectedIntent)) {
+    return { intent: "out_of_scope" };
+  }
   const sourceIds = Array.isArray(value.videoIds) ? value.videoIds : [];
   if (sourceIds.some(id => !Number.isSafeInteger(Number(id)) || !candidates.some(video => video.id === Number(id)))) return null;
   const videoIds = [...new Set(sourceIds.map(Number))].slice(0, 5);
@@ -158,11 +160,13 @@ function parseModelResult(raw, candidates, expectedIntent) {
   const actions = Array.isArray(value.actions)
     ? [...new Set(value.actions.filter(action => ACTIONS.has(action)))].slice(0, 3).map(type => ({ type, label: ACTIONS.get(type) }))
     : [];
-  // FAQ and app-help are adjacent approved categories. Keep the backend's
-  // classification authoritative instead of rejecting a safe answer because
-  // the model used the neighboring label.
-  const intent = expectedIntent && ["faq", "app_help"].includes(expectedIntent)
-    && ["faq", "app_help"].includes(value.intent) ? expectedIntent : value.intent;
+  // The backend classifier is the safety/intent authority. Keep its intent for
+  // all allowed non-catalog replies so a model label mismatch cannot replace a
+  // usable learning answer with an unavailable fallback. Catalog is excluded:
+  // its result needs its own strict candidate-ID validation above.
+  const intent = ["learning", "drawing_art", "app_help", "faq"].includes(expectedIntent)
+    ? expectedIntent
+    : value.intent;
   return { intent, message, videoIds, actions };
 }
 
