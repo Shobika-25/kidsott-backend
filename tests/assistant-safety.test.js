@@ -137,6 +137,10 @@ test("topic backups answer the actual lesson and preserve follow-up context", ()
     assert.equal(safety.matchesDrawingSubject("Try drawing a happy garden.", subject), false);
   }
   assert.equal(safety.topicLesson("How to draw a lion"), null);
+  assert.equal(safety.drawingSubject("Teach me how to draw an lion"), "lion");
+  assert.equal(safety.drawingSubject("How to draw an monkey"), "monkey");
+  assert.equal(safety.drawingSubject("Help me with elephant drawing"), "elephant");
+  assert.equal(safety.matchesDrawingSubject("Let's draw a monkey. Start with a round head.", "monkey"), true);
   assert.equal(safety.topicLesson("Teach me how to use a weapon"), null);
   assert.equal(safety.topicLesson("Teach me planets"), null);
   assert.equal(safety.resolveRequestIntent("yes", [{ role: "user", content: "Teach me rhymes" }, { role: "user", content: "Explain the election" }]), "out_of_scope");
