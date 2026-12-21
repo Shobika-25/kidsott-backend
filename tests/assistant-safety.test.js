@@ -48,6 +48,20 @@ test("accepts only safe structured responses and supplied catalog IDs", () => {
   assert.equal(parseModelResult("not json", candidates), null);
 });
 
+test("tolerantly parses safe model text while keeping the backend's learning intent", () => {
+  const candidates = [];
+  assert.deepEqual(parseModelResult("A rhyme is a poem with words that have similar ending sounds.", candidates, "learning"), {
+    intent: "learning",
+    message: "A rhyme is a poem with words that have similar ending sounds.",
+    videoIds: [],
+    actions: [],
+  });
+  assert.equal(parseModelResult("plain response", candidates), null);
+  const wrapped = 'Preface {"intent":"app_help","message":"Open Downloads.","videoIds":[],"actions":["downloads"]}';
+  assert.equal(parseModelResult(wrapped, candidates, "app_help").intent, "app_help");
+  assert.equal(parseModelResult(JSON.stringify({ intent: "catalog_recommendation", message: "Invented", videoIds: [999] }), candidates, "catalog_recommendation"), null);
+});
+
 test("safe scope fallback is specific to KidsOTT", () => {
   assert.match(SCOPE_MESSAGE, /KidsOTT/);
 });
@@ -71,6 +85,13 @@ test("backend assigns constrained intent categories", () => {
   assert.match(require("../src/services/assistant-safety.service").outOfScopeResponse("What is your name?"), /Tropi/i);
   assert.match(require("../src/services/assistant-safety.service").outOfScopeResponse("What is your name?"), /Tropi/i);
   assert.equal(classifyRequest("Contact support"), "handoff");
+});
+
+test("rhymes and poems are treated as safe learning requests", () => {
+  for (const prompt of ["Teach me rhymes", "Tell me a rhyme", "Can you teach me a poem?", "What are nursery rhymes?"]) {
+    assert.equal(isClearlyInScope(prompt), true, prompt);
+    assert.equal(classifyRequest(prompt), "learning", prompt);
+  }
 });
 
 test("open-ended learning starters are allowed and classified as learning", () => {

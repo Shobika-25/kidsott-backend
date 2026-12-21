@@ -32,7 +32,7 @@ function classifyRequest(message) {
   if (/\b(drawing|draw|drawings|how to draw|learn to draw|drawing idea|drawing ideas|coloring|colouring|colour|color|art|paint|pencil|eraser|canvas|sketch|rainbow|butterfly|fish|star|writing practice)\b/.test(text)) return "drawing_art";
   // Open-ended learning starters are still learning requests; the model should
   // choose a short, safe, age-appropriate lesson rather than reject them.
-  if (/\b(teach me|teach us|learn about|learning|explain|what is|what are|how does|why does|tell me about|show me how|lesson|alphabet|letters|numbers|counting|math|mathematics|equation|science|animals|planets|shapes|colors|colours|something new|anything new|something interesting)\b/.test(text)) return "learning";
+  if (/\b(teach me|teach us|learn about|learning|explain|what is|what are|how does|why does|tell me about|show me how|lesson|alphabet|letters|numbers|counting|math|mathematics|equation|science|animals|planets|shapes|colors|colours|rhymes?|poems?|poetry|songs?|something new|anything new|something interesting)\b/.test(text)) return "learning";
   if (/\b(save|saved|download|downloads|my list|favorite|favourite|playback)\b/.test(text)) return "app_help";
   if (/\b(video|videos|show|shows|movie|movies|watch|catalog|recommend|find me|suggest me|story|stories|comedy|funny|cartoon|cartoons)\b/.test(text)) return "catalog_recommendation";
   if (/\b(faq|subscription|subscribe|login|sign in|profile|downloads|download|saved|save|my list|favorite|favourite|playback|app|help|support|account)\b/.test(text)) return "app_help";
@@ -128,9 +128,25 @@ function policyLocationResponse() {
   };
 }
 
-function parseModelResult(raw, candidates) {
+function parseModelResult(raw, candidates, expectedIntent) {
+  const text = typeof raw === "string" ? raw.trim() : "";
   let value;
-  try { value = JSON.parse(raw); } catch { return null; }
+  try {
+    value = JSON.parse(text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, ""));
+  } catch {
+    // Some chat models ignore the JSON-only instruction. If server-side policy
+    // already assigned a non-catalog allowed intent, treat concise plain text as
+    // that intent. Catalog output remains structured because video IDs must be
+    // checked against server-supplied candidates.
+    if (["learning", "drawing_art", "app_help", "faq"].includes(expectedIntent)
+      && text && text.length <= 600 && !/^\s*[\[{]/.test(text)) {
+      return { intent: expectedIntent, message: text, videoIds: [], actions: [] };
+    }
+    const start = text.indexOf("{");
+    const end = text.lastIndexOf("}");
+    if (start < 0 || end <= start) return null;
+    try { value = JSON.parse(text.slice(start, end + 1)); } catch { return null; }
+  }
   if (!value || typeof value !== "object" || !INTENTS.has(value.intent)) return null;
   if (value.intent === "out_of_scope") return { intent: "out_of_scope" };
   const sourceIds = Array.isArray(value.videoIds) ? value.videoIds : [];
@@ -142,7 +158,12 @@ function parseModelResult(raw, candidates) {
   const actions = Array.isArray(value.actions)
     ? [...new Set(value.actions.filter(action => ACTIONS.has(action)))].slice(0, 3).map(type => ({ type, label: ACTIONS.get(type) }))
     : [];
-  return { intent: value.intent, message, videoIds, actions };
+  // FAQ and app-help are adjacent approved categories. Keep the backend's
+  // classification authoritative instead of rejecting a safe answer because
+  // the model used the neighboring label.
+  const intent = expectedIntent && ["faq", "app_help"].includes(expectedIntent)
+    && ["faq", "app_help"].includes(value.intent) ? expectedIntent : value.intent;
+  return { intent, message, videoIds, actions };
 }
 
 module.exports = { ACTIONS, INTENTS, SCOPE_MESSAGE, isClearlyInScope, classifyRequest, resolveRequestIntent, isSimpleFollowUp, learningUnavailableResponse, selectRelevantFaqs, outOfScopeResponse, directSafeResponse, isPolicyLocationRequest, policyLocationResponse, parseModelResult };
