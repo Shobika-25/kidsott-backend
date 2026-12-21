@@ -155,7 +155,17 @@ async function postAssistantMessage(req, res) {
     const videos = candidates.filter(video => result.videoIds.includes(video.id)).map(({ id, title, description, ageRating, durationSeconds, thumbnailUrl, category }) => ({ id, title, description, ageRating, durationSeconds, thumbnailUrl, category }));
     return res.json({ success: true, intent: result.intent, message: result.message, videos, actions: result.actions });
   } catch (error) {
-    console.error("ASSISTANT_REQUEST_FAILED", String(error?.name || "ERROR"));
+    if (error?.name === "AssistantProviderError") {
+      console.error("ASSISTANT_PROVIDER_REJECTED", JSON.stringify({
+        provider: error.provider,
+        model: safeString(process.env.CHATBOT_MODEL, 100),
+        status: error.status,
+        code: error.providerCode,
+        reason: error.providerMessage,
+      }));
+    } else {
+      console.error("ASSISTANT_REQUEST_FAILED", String(error?.name || "ERROR"));
+    }
     if (requestIntent === "learning") {
       const learningFallback = safety.learningUnavailableResponse();
       return res.json({ success: true, ...learningFallback, videos: [], actions: learningFallback.actions.map(type => ({ type, label: safety.ACTIONS.get(type) })) });
