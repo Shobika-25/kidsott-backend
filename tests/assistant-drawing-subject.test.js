@@ -22,9 +22,9 @@ require.cache[providerPath] = { id: providerPath, filename: providerPath, loaded
 } };
 const controller = require("../src/controllers/assistant.controller");
 
-async function ask(subject) {
+async function ask(subject, message = `How to draw an ${subject}`, history = []) {
   const res = { status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } };
-  await controller.postAssistantMessage({ body: { message: `How to draw an ${subject}` }, user: { id: subject } }, res);
+  await controller.postAssistantMessage({ body: { message, history }, user: { id: subject } }, res);
   return res.body;
 }
 
@@ -37,6 +37,18 @@ test("drawing generation uses arbitrary requested subjects and retries unrelated
     assert.match(calls[0].system, /exact requested subject/);
     assert.ok(result.message.includes(subject));
     assert.doesNotMatch(result.message, /garden/);
+  }
+});
+
+test("equivalent drawing wording preserves the current subject across history", async () => {
+  for (const message of ["Help me with elephant drawing", "Teach me how to draw a elephant", "How to draw elephant"]) {
+    calls = [];
+    const result = await ask("elephant", message, [{ role: "user", content: "Draw a lion" }, { role: "assistant", content: "Draw a lion with a fluffy mane." }]);
+    assert.equal(calls[0].request.message, message);
+    assert.equal(calls[0].request.drawingSubject, "elephant");
+    assert.match(calls[0].request.drawingTask, /^How to draw elephant\./);
+    assert.match(result.message, /elephant/);
+    assert.doesNotMatch(result.message, /lion|garden|couldn't prepare/);
   }
 });
 
