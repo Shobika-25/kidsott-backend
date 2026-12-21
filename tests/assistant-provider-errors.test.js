@@ -4,6 +4,39 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const provider = require("../src/services/assistant-provider.service");
 
+test("Nemotron requests reserve final-answer budget and never return private reasoning", async () => {
+  const keys = ["NODE_ENV", "CHATBOT_ENABLED", "CHATBOT_PROVIDER", "CHATBOT_MODEL", "OPENROUTER_API_KEY"];
+  const saved = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+  const originalFetch = global.fetch;
+  Object.assign(process.env, { NODE_ENV: "production", CHATBOT_ENABLED: "true", CHATBOT_PROVIDER: "openrouter", CHATBOT_MODEL: "nvidia/nemotron-test:free", OPENROUTER_API_KEY: "test-key" });
+  let payload = { choices: [{ finish_reason: "length", message: { content: null, reasoning: "private model reasoning" } }], usage: { completion_tokens: 500, completion_tokens_details: { reasoning_tokens: 500 } } };
+  global.fetch = async (url, options) => {
+    const request = JSON.parse(options.body);
+    assert.equal(request.max_tokens, 2048);
+    assert.deepEqual(request.reasoning, { enabled: false });
+    return { ok: true, status: 200, json: async () => payload };
+  };
+  try {
+    await assert.rejects(provider.generate("system", "child message"), error => {
+      assert.equal(error.providerCode, "EMPTY_FINAL_ANSWER");
+      assert.match(error.providerMessage, /finish=length.*reasoning_tokens=500/);
+      assert.doesNotMatch(error.providerMessage, /private model reasoning|child message/);
+      return true;
+    });
+    payload = { choices: [{ message: { content: [{ type: "text", text: "Draw an elephant with an oval body." }, { type: "reasoning", text: "hidden reasoning" }] } }] };
+    assert.equal(await provider.generate("system", "child message"), "Draw an elephant with an oval body.");
+    payload = { choices: [{ message: { content: "  Draw a lion with a fluffy mane.  " } }] };
+    assert.equal(await provider.generate("system", "child message"), "Draw a lion with a fluffy mane.");
+    payload = { error: { code: "upstream_error", message: "Provider unavailable" } };
+    await assert.rejects(provider.generate("system", "child message"), error => error.providerCode === "upstream_error");
+  } finally {
+    global.fetch = originalFetch;
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  }
+});
+
 test("OpenRouter rejection exposes safe upstream diagnostics without prompt or key", async () => {
   const before = {
     nodeEnv: process.env.NODE_ENV,
