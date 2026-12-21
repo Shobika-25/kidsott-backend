@@ -2,6 +2,40 @@
 
 const TIMEOUT_MS = 15000;
 
+function safeProviderError(provider, status, payload) {
+  const upstreamError = payload && typeof payload.error === "object" ? payload.error : {};
+  const rawCode = upstreamError.code ?? payload?.code;
+  const code = typeof rawCode === "string" || typeof rawCode === "number"
+    ? String(rawCode).slice(0, 80)
+    : "UNKNOWN";
+  const rawMessage = typeof upstreamError.message === "string"
+    ? upstreamError.message
+    : typeof payload?.message === "string" ? payload.message : "Upstream request rejected";
+  const message = rawMessage
+    .replace(/bearer\s+\S+/gi, "Bearer [REDACTED]")
+    .replace(/sk-or-v1-[a-z0-9]+/gi, "[REDACTED_KEY]")
+    .replace(/(prompt|messages|input|authorization)\s*[:=]\s*[^,;]+/gi, "$1=[REDACTED]")
+    .replace(/[\r\n\t]+/g, " ")
+    .slice(0, 240);
+  const error = new Error("ASSISTANT_PROVIDER_REJECTED");
+  error.name = "AssistantProviderError";
+  error.provider = provider;
+  error.status = Number(status) || 0;
+  error.providerCode = code;
+  error.providerMessage = message;
+  return error;
+}
+
+async function readProviderError(response, provider) {
+  let payload = null;
+  try {
+    payload = await response.json();
+  } catch {
+    // Retain a generic diagnostic if upstream did not send JSON.
+  }
+  return safeProviderError(provider, response.status, payload);
+}
+
 function providerConfig() {
   const provider = String(process.env.CHATBOT_PROVIDER || "openrouter").toLowerCase();
   if (provider === "gemini") {
@@ -82,7 +116,7 @@ async function generate(system, user) {
           generationConfig: { responseMimeType: "application/json", temperature: 0.2, maxOutputTokens: 500 },
         }),
       });
-      if (!response.ok) throw new Error("PROVIDER_ERROR");
+      if (!response.ok) throw await readProviderError(response, "gemini");
       const body = await response.json();
       return body?.candidates?.[0]?.content?.parts?.map(part => part.text || "").join("") || "";
     }
@@ -103,7 +137,7 @@ async function generate(system, user) {
         messages: [{ role: "system", content: system }, { role: "user", content: user }],
       }),
     });
-    if (!response.ok) throw new Error("PROVIDER_ERROR");
+    if (!response.ok) throw await readProviderError(response, "openrouter");
     const body = await response.json();
     return body?.choices?.[0]?.message?.content || "";
   } finally {
