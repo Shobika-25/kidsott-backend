@@ -133,13 +133,30 @@ async function generate(system, user) {
       body: JSON.stringify({
         model: config.model,
         temperature: 0.2,
-        max_tokens: 500,
+        max_tokens: 2048,
+        ...(config.model.startsWith("nvidia/nemotron-") ? { reasoning: { enabled: false } } : {}),
         messages: [{ role: "system", content: system }, { role: "user", content: user }],
       }),
     });
     if (!response.ok) throw await readProviderError(response, "openrouter");
     const body = await response.json();
-    return body?.choices?.[0]?.message?.content || "";
+    if (body?.error) throw safeProviderError("openrouter", response.status, body);
+    const choice = body?.choices?.[0];
+    const content = choice?.message?.content;
+    const text = typeof content === "string" ? content.trim()
+      : Array.isArray(content) ? content.filter(part => part?.type === "text" && typeof part.text === "string").map(part => part.text).join("").trim() : "";
+    if (!text) {
+      // Never expose reasoning, prompts, or upstream response bodies. Metadata
+      // distinguishes exhausted generation budgets from absent final answers.
+      const finishReason = ["length", "stop", "content_filter", "error", "tool_calls"].includes(choice?.finish_reason) ? choice.finish_reason : "unknown";
+      const completionTokens = Number.isSafeInteger(body?.usage?.completion_tokens) ? body.usage.completion_tokens : 0;
+      const reasoningTokens = Number.isSafeInteger(body?.usage?.completion_tokens_details?.reasoning_tokens) ? body.usage.completion_tokens_details.reasoning_tokens : 0;
+      throw safeProviderError("openrouter", response.status, { error: {
+        code: "EMPTY_FINAL_ANSWER",
+        message: `No final answer; finish=${finishReason}; completion_tokens=${completionTokens}; reasoning_tokens=${reasoningTokens}`,
+      } });
+    }
+    return text;
   } finally {
     clearTimeout(timer);
   }
